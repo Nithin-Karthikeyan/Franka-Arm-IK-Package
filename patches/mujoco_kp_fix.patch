@@ -1,0 +1,22 @@
+diff --git a/mujoco_ros2_control_examples/urdf/franka/mujoco_actuators.urdf.xacro b/mujoco_ros2_control_examples/urdf/franka/mujoco_actuators.urdf.xacro
+index 2798d88..f5b30c6 100644
+--- a/mujoco_ros2_control_examples/urdf/franka/mujoco_actuators.urdf.xacro
++++ b/mujoco_ros2_control_examples/urdf/franka/mujoco_actuators.urdf.xacro
+@@ -13,7 +13,7 @@
+     <xacro:property name="forcerange" value="${str(-effort) + ' ' + str(effort)}" />
+ 
+     <!-- Calculate position feedback gain (kp) -->
+-    <xacro:property name="kp" value="${effort}" />
++    <xacro:property name="kp" value="${effort * 10}" />
+ 
+     <!-- Create position actuator -->
+     <position
+@@ -21,7 +21,7 @@
+       joint="${arm_id}_${joint}"
+       ctrlrange="${ctrlrange}"
+       forcerange="${forcerange}"
+-      kp="${effort}"/>
++      kp="${kp}"/>
+     <velocity
+       name="vel_actuator_${joint}"
+       joint="${arm_id}_${joint}"
