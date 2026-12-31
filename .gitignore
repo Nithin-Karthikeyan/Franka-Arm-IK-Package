@@ -1,0 +1,27 @@
+# Python bytecode & caches
+__pycache__/
+*.py[cod]
+*$py.class
+.pytest_cache/
+
+# Packaging / colcon build artifacts (in case colcon is ever run inside the pkg)
+build/
+install/
+log/
+*.egg-info/
+dist/
+
+# Virtual environments
+.venv/
+venv/
+
+# IDE & OS files
+.vscode/
+.idea/
+*.swp
+.DS_Store
+.agents/
+
+# Temporary / generated files
+repo_mix.md
+*.log

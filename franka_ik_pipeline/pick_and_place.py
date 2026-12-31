@@ -79,6 +79,13 @@ class GearIKNode(Node):
         self.gripper_open_sent = False
         self.current_gripper_width = None
         self.current_finger_q = None
+        self.descend_sent = None
+
+        self.grasp_sent = False
+        self.grasp_start_time = None
+        self.current_finger_vel = None
+
+        self.lift_sent = False
 
     def joint_state_callback(self, msg: JointState):
         # /joint_states order isn't guaranteed, so map by name
@@ -94,6 +101,10 @@ class GearIKNode(Node):
                 dtype=float
             )
             self.current_gripper_width = float(self.current_finger_q[0] * 2) 
+
+        name_to_vel = dict(zip(msg.name, msg.velocity))
+        if all(j in name_to_vel for j in FINGER_JOINTS):
+            self.current_finger_vel = float(name_to_vel[FINGER_JOINTS[0]])
 
 
     def gear_callback(self, msg: PoseStamped):
@@ -177,6 +188,15 @@ class GearIKNode(Node):
         self.get_logger().info(f"Target: {x_target.round(3)} | Final IK err: {final_err:.4f} m")
         self.get_logger().info(f"Sending q_target: {np.round(q_target, 3)}")
         self.publish_trajectory(q_target, duration_sec=3)
+
+    def get_ee_position(self) -> np.ndarray:
+        q_curr = pin.neutral(self.model)
+        q_curr[:7] = self.current_q
+        if self.current_finger_q is not None:
+            q_curr[7:] = self.current_finger_q
+        pin.forwardKinematics(self.model, self.data, q_curr)
+        pin.updateFramePlacements(self.model, self.data)
+        return self.data.oMf[self.ee_id].translation.copy()
         
 
     def publish_trajectory(self, q_target: np.ndarray, duration_sec: int = 3):
@@ -240,11 +260,68 @@ class GearIKNode(Node):
                 self.publish_finger_trajectory(MAX_GRIPPER_WIDTH / 2.0)
                 self.gripper_open_sent = True
         elif self.state == "DESCEND":
-            # Descend down to +0.05 m in z to reach the gear
-            x_target = np.array([p.x, p.y, p.z], dtype=float) # Target of end effector
-            q_target =  self.solve_dls_ik(self.current_q, x_target) # Get the joint angles from IK solver
-            self.arm_fk(q_target, x_target)
-            self.state = None
+            if not self.descend_sent:
+                self.descend_target = np.array([p.x+0.01, p.y, p.z + 0.02], dtype=float)
+                q_target = self.solve_dls_ik(self.current_q, self.descend_target)
+                self.arm_fk(q_target, self.descend_target)
+                self.descend_sent = True
+            else:
+                ee_pos = self.get_ee_position()
+                dist = np.linalg.norm(ee_pos - self.descend_target)
+                self.get_logger().info(f"Descending... dist to target: {dist:.4f} m")
+
+                if dist < 0.02:  # 2 cm tolerance
+                    self.get_logger().info("Descent complete. Closing gripper.")
+                    self.descend_sent = False
+                    self.state = "GRASP"
+        elif self.state == "GRASP":
+            if self.grasp_sent is False:
+                self.publish_finger_trajectory(0.0, duration_sec=2)  # adjust to gear width if needed
+                self.grasp_start_time = self.get_clock().now()
+                self.grasp_sent = True
+                return
+            elapsed = (self.get_clock().now() - self.grasp_start_time).nanoseconds * 1e-9
+
+            if elapsed < 0.2:
+                return
+            
+            if self.current_finger_vel is None or self.current_gripper_width is None:
+                return
+
+            # Stopped moving (either clamped on the gear or fully closed)
+            if abs(self.current_finger_vel) < 1e-3 or elapsed > 2.5:
+                self.grasp_sent = False
+                if self.current_gripper_width > 0.005:
+                    self.get_logger().info(
+                        f"Grasp confirmed! Gear width: {self.current_gripper_width:.4f} m"
+                    )
+                    self.state = "LIFT"
+                else:
+                    self.get_logger().warn("Gripper closed completely — likely missed the gear.")
+                    self.state = "LIFT"
+        elif self.state == "LIFT":
+            if self.lift_sent is False:
+                # Take initial pose of the gear and hover 0.3m above it.
+                self.lift_target = np.array([p.x, p.y, p.z + 0.3], dtype=float)
+                # 3. Solve IK starting from the live robot joint angles
+                q_target = self.solve_dls_ik(self.current_q, self.lift_target)
+                self.arm_fk(q_target, self.lift_target)
+                self.lift_sent = True
+            else:
+                ee_pos = self.get_ee_position()
+                dist = np.linalg.norm(ee_pos - self.lift_target)
+                self.get_logger().info(f"Lifting... dist to target: {dist:.4f} m")
+
+                if dist < 0.02:  # 2 cm tolerance
+                    self.get_logger().info("Lift complete. Holding Object...")
+                    self.lift_sent = False
+                    self.state = None
+        else:
+            self.get_logger().warn("Loop complete")
+
+
+
+
 
 def main(args=None):
     rclpy.init(args=args)
